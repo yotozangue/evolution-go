@@ -66,6 +66,7 @@ type WhatsmeowService interface {
 	ForceUpdateJid(instanceId string, number string) error
 	UpdateInstanceSettings(instanceId string) error
 	UpdateInstanceAdvancedSettings(instanceId string) error
+	ClientStarting(instanceId string) bool
 	GetPollService() poll_service.PollService // NOVO: Acesso ao serviço de polls
 
 	// Passkey (WebAuthn) pairing bridge — read by the public ceremony endpoint,
@@ -395,7 +396,27 @@ func (w whatsmeowService) conectarComRetentativa(instanceId string, client *what
 	}
 }
 
+// clientesSubindo marca as instâncias com um StartClient entre o início e o
+// registro do cliente em myClientPointer. Nessa janela (que inclui buscar a
+// versão do WhatsApp Web) o Connect ainda não enxerga o cliente e subiria outro.
+// Dois clientes pareando a mesma instância emitem QR em dobro, e o QRTimeout de
+// um mata o outro pelo killChannel compartilhado: o celular nunca pareia.
+var clientesSubindo sync.Map
+
+// ClientStarting diz se há um StartClient da instância ainda sem cliente registrado.
+func (w whatsmeowService) ClientStarting(instanceId string) bool {
+	_, subindo := clientesSubindo.Load(instanceId)
+	return subindo
+}
+
 func (w whatsmeowService) StartClient(cd *ClientData) {
+
+	if _, jaSubindo := clientesSubindo.LoadOrStore(cd.Instance.Id, struct{}{}); jaSubindo {
+		w.loggerWrapper.GetLogger(cd.Instance.Id).LogInfo("[%s] Client already starting, ignoring duplicate start", cd.Instance.Id)
+		return
+	}
+	liberar := sync.OnceFunc(func() { clientesSubindo.Delete(cd.Instance.Id) })
+	defer liberar()
 
 	w.loggerWrapper.GetLogger(cd.Instance.Id).LogInfo("Starting websocket connection to Whatsapp for user '%s'", cd.Instance.Id)
 
@@ -583,6 +604,7 @@ func (w whatsmeowService) StartClient(cd *ClientData) {
 
 	// Armazena o MyClient no map para permitir atualizações posteriores
 	w.myClientPointer[cd.Instance.Id] = mycli
+	liberar()
 
 	if client.Store.ID != nil {
 		w.loggerWrapper.GetLogger(cd.Instance.Id).LogInfo("[%s] Already logged in with JID: %s", cd.Instance.Id, client.Store.ID.String())

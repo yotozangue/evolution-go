@@ -257,6 +257,13 @@ func (i instances) Connect(data *ConnectStruct, instance *instance_model.Instanc
 		isInstanceRunning = true
 	}
 
+	// Cliente ainda subindo (connect repetido logo em seguida, como faz quem
+	// consulta o QR): subir outro poria dois clientes pareando a mesma instância.
+	if !isInstanceRunning && i.whatsmeowService.ClientStarting(instance.Id) {
+		i.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Client still starting, not starting another", instance.Id)
+		isInstanceRunning = true
+	}
+
 	// Se a instância não estiver rodando, inicia uma nova
 	if !isInstanceRunning {
 		i.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Starting new client instance", instance.Id)
